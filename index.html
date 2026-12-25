@@ -1,0 +1,1129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Every Noise at Once — 3D</title>
+<style>
+  :root { --glass-edge: rgba(255,255,255,.32); }
+  html, body { margin: 0; height: 100%; overflow: hidden; color: #eee;
+    font: 14px "Gill Sans", "Trebuchet MS", sans-serif;
+    background: radial-gradient(ellipse at 50% 40%, #151c2a 0%, #0a0e16 55%, #04050a 100%); }
+  canvas { display: block; }
+
+  /* top bar */
+  #ui { position: fixed; top: 14px; left: 14px; z-index: 5; display: flex; gap: 10px; align-items: center; }
+  #search { width: 260px; padding: 8px 12px; background: rgba(20,23,28,.85); color: #eee;
+    border: 1px solid #2a2f37; border-radius: 999px; outline: none; }
+  #search:focus { border-color: #5ad; }
+  #status { color: #889; font-size: 12px; }
+  #hint { position: fixed; top: 16px; right: 16px; z-index: 5; color: #667; font-size: 12px; }
+
+  /* liquid glass base */
+  .glass {
+    position: relative; color: #fff;
+    background: linear-gradient(135deg, rgba(255,255,255,.22), rgba(255,255,255,.04) 60%, rgba(255,255,255,.12));
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid var(--glass-edge);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.55), inset 0 -1px 1px rgba(255,255,255,.12),
+                inset 0 0 18px rgba(255,255,255,.06), 0 14px 40px rgba(0,0,0,.45);
+    overflow: hidden;
+  }
+  .glass::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+    background: radial-gradient(120% 70% at 18% 0%, rgba(255,255,255,.35), transparent 55%);
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  /* dynamic island */
+  #island {
+    position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    transform: translate(-50%, 220%); opacity: 0; z-index: 10;
+    width: 300px; border-radius: 999px;
+    transition: transform .7s cubic-bezier(.2,1.25,.3,1), opacity .4s, width .55s cubic-bezier(.2,1.2,.3,1), border-radius .55s;
+  }
+  #island.show { transform: translate(-50%, 0); opacity: 1; }
+  #island.expanded { width: min(440px, 92vw); border-radius: 30px; }
+  .isl-compact { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 14px; position: relative; z-index: 1; }
+  .bars { display: flex; gap: 3px; align-items: flex-end; height: 16px; flex: none; }
+  .bars i { width: 3px; height: 40%; background: #fff; border-radius: 2px; }
+  #island.playing .bars i { animation: bar .9s ease-in-out infinite alternate; }
+  #island.playing .bars i:nth-child(2) { animation-delay: .2s; }
+  #island.playing .bars i:nth-child(3) { animation-delay: .4s; }
+  #island.playing .bars i:nth-child(4) { animation-delay: .1s; }
+  #island:not(.playing) .bars i { height: 30%; }
+  @keyframes bar { from { height: 25%; } to { height: 100%; } }
+  .isl-text { flex: 1; min-width: 0; line-height: 1.25; }
+  #isl-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  #isl-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; opacity: .7; }
+  .round { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--glass-edge);
+    background: rgba(255,255,255,.12); flex: none; font-size: 13px; }
+  .round:hover { background: rgba(255,255,255,.28); }
+  .isl-details { display: none; padding: 4px 18px 16px; position: relative; z-index: 1; }
+  #island.expanded .isl-details { display: block; }
+  #isl-genre { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; opacity: .65; }
+  #isl-big { font-size: 20px; font-weight: 700; margin: 4px 0 2px; }
+  #isl-artist { font-size: 15px; opacity: .9; }
+  #isl-meta { font-size: 12px; opacity: .6; margin-top: 6px; }
+  #isl-meta a { color: #bdf; }
+  .progress { height: 4px; background: rgba(255,255,255,.2); border-radius: 4px; margin: 14px 0 6px; overflow: hidden; }
+  #isl-bar { height: 100%; width: 0; background: #fff; border-radius: 4px; }
+  .times { display: flex; justify-content: space-between; font-size: 11px; opacity: .6; }
+  .controls { display: flex; justify-content: center; gap: 14px; margin-top: 10px; }
+  .controls .round { width: 44px; height: 44px; font-size: 16px; }
+
+  /* right-side artist list (spotify-style rows) */
+  #panel {
+    position: fixed; right: 16px; top: 64px; bottom: 110px; width: 360px; max-width: 92vw;
+    border-radius: 26px; padding: 18px 12px 12px 14px; box-sizing: border-box; z-index: 9;
+    display: flex; flex-direction: column;
+    transform: translateX(calc(100% + 40px)); transition: transform .55s cubic-bezier(.2,.9,.3,1);
+  }
+  #panel.show { transform: none; }
+  #list-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    padding: 0 30px 10px 4px; position: relative; z-index: 1; }
+  #list-title { font-size: 22px; font-weight: 700; line-height: 1.2; word-break: break-word; }
+  #list-sub { font-size: 12px; opacity: .6; margin-top: 4px; }
+  #list-map { font-size: 12px; color: #bdf; white-space: nowrap; text-decoration: none; margin-top: 4px; }
+  #panel-close { position: absolute; top: 12px; right: 12px; z-index: 2; width: 26px; height: 26px;
+    border: 0; border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font-size: 12px; }
+  #list-body { flex: 1; overflow-y: auto; position: relative; z-index: 1; margin: 0 -4px; padding: 0 4px 4px; }
+  #list-body::-webkit-scrollbar { width: 6px; }
+  #list-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,.25); border-radius: 4px; }
+  .empty { opacity: .6; padding: 20px 6px; font-size: 13px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 12px; cursor: pointer; }
+  .row:hover { background: rgba(255,255,255,.1); }
+  .row.active { background: rgba(255,255,255,.18); }
+  .tile { width: 44px; height: 44px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 17px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.5);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.35); }
+  .rtext { flex: 1; min-width: 0; }
+  .rartist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 14px; }
+  .rtrack { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; opacity: .65; margin-top: 2px; }
+  .rplay { width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(255,255,255,.16); color: #fff;
+    flex: none; opacity: 0; transition: opacity .2s; font-size: 12px; }
+  .row:hover .rplay, .row.active .rplay { opacity: 1; }
+  .rplay:disabled { opacity: .25; cursor: default; }
+  .note { font-size: 12px; line-height: 1.5; opacity: .75; padding: 12px 8px; }
+  .note a { color: #bdf; }
+  #credit { position: fixed; right: 10px; bottom: 6px; z-index: 1; font-size: 11px; opacity: .45; color: #cdd; pointer-events: none; }
+
+  /* road mode */
+  .pill { padding: 8px 14px; border-radius: 999px; border: 1px solid var(--edge); background: rgba(20,23,28,.85);
+    color: #eee; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .pill:hover { background: rgba(255,255,255,.18); }
+  #road-btn.on { background: #2a6fb0; border-color: #5ad; }
+  #road-hud { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 6; display: none;
+    gap: 10px; align-items: center; padding: 8px 12px; border-radius: 999px; }
+  #road-hud.show { display: flex; }
+  #road-hud .pill { background: rgba(0,0,0,.35); }
+  #road-speed { font-size: 13px; min-width: 150px; text-align: center; }
+  #info-panel { position: fixed; right: 16px; top: 64px; bottom: 110px; width: 340px; max-width: 92vw;
+    border-radius: 26px; padding: 16px; box-sizing: border-box; z-index: 9; overflow-y: auto;
+    transform: translateX(calc(100% + 40px)); transition: transform .55s cubic-bezier(.2,.9,.3,1); }
+  #info-panel.show { transform: none; }
+  #info-close { position: absolute; top: 12px; right: 12px; z-index: 2; width: 28px; height: 28px; border: 0;
+    border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font-size: 13px; }
+  #info-cover { height: 170px; border-radius: 18px; overflow: hidden; border: 1px solid var(--edge); position: relative; z-index: 1; }
+  #info-cover svg { width: 100%; height: 100%; display: block; }
+  #info-name { font-size: 24px; font-weight: 700; margin: 14px 0 4px; position: relative; z-index: 1; }
+  #info-rank { font-size: 12px; opacity: .6; position: relative; z-index: 1; }
+  #info-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; position: relative; z-index: 1; }
+  .tag { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.22); }
+  #info-text { font-size: 14px; line-height: 1.7; opacity: .92; position: relative; z-index: 1; margin: 6px 0 10px; }
+  #info-example { font-size: 13px; opacity: .75; position: relative; z-index: 1; }
+  #info-actions { display: flex; gap: 8px; margin-top: 16px; position: relative; z-index: 1; }
+  #info-actions button, #info-actions a { flex: 1; text-align: center; padding: 9px; border-radius: 12px; border: 1px solid var(--edge);
+    background: rgba(255,255,255,.12); color: #fff; text-decoration: none; font: inherit; cursor: pointer; }
+  #info-actions button:hover, #info-actions a:hover { background: rgba(255,255,255,.26); }
+
+  /* road crosshair */
+  #crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+    border: 1px solid rgba(255,255,255,.7); border-radius: 50%; pointer-events: none; z-index: 4; display: none; }
+  #crosshair::after { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px;
+    background: #fff; border-radius: 50%; }
+  body.road #crosshair { display: block; }
+
+  /* help */
+  #help-btn { position: fixed; left: 14px; bottom: 14px; z-index: 6; width: 34px; height: 34px; border-radius: 50%;
+    border: 1px solid var(--edge); background: rgba(20,23,28,.85); color: #eee; font-size: 16px; cursor: pointer; }
+  #help-btn:hover { background: rgba(255,255,255,.18); }
+  #help { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center;
+    background: rgba(2,4,8,.6); padding: 16px; box-sizing: border-box; }
+  #help.show { display: flex; }
+  #help .glass { width: min(640px, 100%); max-height: 88vh; overflow-y: auto; border-radius: 26px; padding: 24px 26px; box-sizing: border-box; }
+  #help h2 { margin: 0 0 6px; font-size: 22px; }
+  #help h3 { margin: 20px 0 8px; font-size: 15px; color: #bdf; }
+  #help p, #help li { font-size: 14px; line-height: 1.7; opacity: .92; }
+  #help ul { margin: 0; padding-right: 18px; }
+  #help kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 2px; border-radius: 6px; text-align: center;
+    background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25); font: 12px monospace; }
+  #help-close { float: left; margin: -4px 0 0 0; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--edge);
+    background: rgba(255,255,255,.14); color: #fff; cursor: pointer; font: inherit; }
+
+  /* explore (reels-style card on the left) */
+  #explore-btn { position: fixed; left: 14px; top: 50%; transform: translateY(-50%); z-index: 6; padding: 10px 14px;
+    border-radius: 999px; border: 1px solid var(--edge); background: rgba(20,23,28,.85); color: #eee; cursor: pointer; font: inherit; }
+  #explore-btn:hover { background: rgba(255,255,255,.2); }
+  #explore { position: fixed; left: 16px; top: 64px; bottom: 110px; width: 300px; max-width: 92vw; border-radius: 26px;
+    padding: 16px; box-sizing: border-box; z-index: 9; overflow-y: auto;
+    transform: translateX(calc(-100% - 40px)); transition: transform .55s cubic-bezier(.2,.9,.3,1); }
+  #explore.show { transform: none; }
+  #exp-exit { position: absolute; top: 12px; right: 12px; z-index: 2; width: 28px; height: 28px; border: 0;
+    border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font-size: 13px; cursor: pointer; }
+  #exp-cover { height: 150px; border-radius: 18px; overflow: hidden; border: 1px solid var(--edge); position: relative; z-index: 1; }
+  #exp-cover svg { width: 100%; height: 100%; display: block; }
+  #exp-genre { font-size: 26px; font-weight: 700; margin: 14px 0 4px; position: relative; z-index: 1; word-break: break-word; }
+  #exp-rank { font-size: 12px; opacity: .6; position: relative; z-index: 1; }
+  #exp-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; position: relative; z-index: 1; }
+  #exp-text { font-size: 14px; line-height: 1.7; opacity: .92; position: relative; z-index: 1; margin: 6px 0 10px; }
+  #exp-example { font-size: 13px; opacity: .75; position: relative; z-index: 1; }
+  #exp-actions { display: flex; gap: 8px; margin-top: 16px; position: relative; z-index: 1; }
+  #exp-actions button { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid var(--edge);
+    background: rgba(255,255,255,.12); color: #fff; cursor: pointer; font: inherit; }
+  #exp-actions button:hover { background: rgba(255,255,255,.26); }
+  #exp-map { display: block; margin-top: 14px; font-size: 13px; color: #bdf; position: relative; z-index: 1; }
+</style>
+</head>
+<body>
+
+<div id="ui">
+  <input id="search" placeholder="search a genre… (Enter)" autocomplete="off">
+  <span id="status">loading…</span>
+  <button id="road-btn" class="pill" title="road mode">
+    <svg width="20" height="14" viewBox="0 0 40 24" aria-hidden="true"><path d="M6 14 L10 6 H28 L34 14 Z M3 14 H37 V20 H3 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="11" cy="21" r="3" fill="currentColor"/><circle cx="29" cy="21" r="3" fill="currentColor"/></svg>
+    road
+  </button>
+</div>
+<div id="road-hud" class="glass">
+  <button class="pill" id="road-mode">auto</button>
+  <span id="road-speed">—</span>
+  <button class="pill" id="road-exit">exit ✕</button>
+</div>
+<div id="crosshair"></div>
+<div id="credit">by TGO.lab · based on everynoise.com</div>
+<button id="help-btn" title="guide">?</button>
+<div id="hint">wheel / ↑↓ scroll · shift+wheel zoom · drag rotate · click a genre</div>
+
+<!-- help / guide -->
+<div id="help">
+  <div class="glass">
+    <button id="help-close">Close ✕</button>
+    <h2>Every Noise at Once — Guide</h2>
+    <p>This is a map of music genres. Each genre is a name placed in space, and genres that sound alike sit close together. Use it to discover new styles, hear a demo of each one, and see what artists play it.</p>
+
+    <h3>1. Moving around the map</h3>
+    <ul>
+      <li>Mouse wheel or <kbd>↑</kbd> <kbd>↓</kbd>: scroll through the genres</li>
+      <li><kbd>Shift</kbd> + wheel: zoom</li>
+      <li>Drag: rotate the view</li>
+      <li>Type a name in the search box and press <kbd>Enter</kbd> to jump to that genre</li>
+    </ul>
+
+    <h3>2. Listening to a genre</h3>
+    <ul>
+      <li>Click a genre name. Its demo starts playing and the panel on the right opens.</li>
+      <li>The panel shows one example artist and track. Click the row to play it; click again to pause or resume.</li>
+      <li>The bar at the bottom shows what is playing. <kbd>■</kbd> stops it, <kbd>⏸</kbd> pauses it.</li>
+      <li>The link at the bottom of the panel opens that genre's map on everynoise.com, where you can find more artists.</li>
+    </ul>
+
+    <h3>3. Road mode (flying through the map)</h3>
+    <ul>
+      <li>Press <b>road</b> at the top. You fly a spaceship inside the map in first person.</li>
+      <li><kbd>W</kbd>/<kbd>S</kbd> thrust forward and back, <kbd>A</kbd>/<kbd>D</kbd> strafe, <kbd>R</kbd>/<kbd>F</kbd> up and down, <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> turn, <kbd>Q</kbd>/<kbd>E</kbd> roll.</li>
+      <li><kbd>Space</kbd> switches between auto (steady cruise) and manual (you control the speed).</li>
+      <li>Aim the crosshair at a nearby genre and click it: its demo plays and its panel opens.</li>
+      <li>Flying into a name plays its demo and opens its description.</li>
+      <li><kbd>Esc</kbd> or the <b>exit</b> button leaves road mode.</li>
+    </ul>
+
+    <h3>4. Explore (left side)</h3>
+    <ul>
+      <li>Press <b>✦ explore</b>. A random genre starts playing, the camera flies to it and circles around it.</li>
+      <li>The card shows the genre, what kind of sound it is, an example track and a link to its page on everynoise.com.</li>
+      <li><kbd>→</kbd> or <kbd>Space</kbd> (or the <b>next</b> button) jumps to another random genre. When a demo ends, the next genre starts by itself.</li>
+      <li><kbd>Esc</kbd> or the ✕ button closes explore.</li>
+    </ul>
+
+    <h3>5. What this is for</h3>
+    <ul>
+      <li><b>Discovering:</b> finding styles you did not know, by following neighbours on the map.</li>
+      <li><b>Listening:</b> hearing a demo of each genre without searching by hand.</li>
+      <li><b>Mapping:</b> seeing how genres relate to each other (for example, the right side is spikier and the top is more mechanical).</li>
+    </ul>
+
+    <h3>Limits</h3>
+    <ul>
+      <li>Previews come from Spotify. Some may have been removed; the page tells you when one is unavailable.</li>
+      <li>The panel shows one example per genre. The full artist lists are on everynoise.com.</li>
+    </ul>
+
+    <h3>Credits</h3>
+    <p>Built by TGO.lab, based on <i>Every Noise at Once</i> by Glenn McDonald. Respect to nimaDW, whose work inspired the idea behind this project.</p>
+  </div>
+</div>
+
+<!-- explore card (left side) -->
+<button id="explore-btn" title="explore random genres">✦ explore</button>
+<aside id="explore" class="glass">
+  <button id="exp-exit" title="close">✕</button>
+  <div id="exp-cover"></div>
+  <div id="exp-genre"></div>
+  <div id="exp-rank"></div>
+  <div id="exp-tags"></div>
+  <p id="exp-text"></p>
+  <div id="exp-example"></div>
+  <div id="exp-actions">
+    <button id="exp-play" title="pause / resume">⏸</button>
+    <button id="exp-next" title="next genre (→ or Space)">next ▶▶</button>
+  </div>
+  <a id="exp-map" href="#" target="_blank" rel="noopener">open on everynoise.com ↗</a>
+</aside>
+
+<!-- artist list panel (right side) -->
+<aside id="panel" class="glass">
+  <button id="panel-close" title="close">✕</button>
+  <div id="list-head">
+    <div>
+      <div id="list-title"></div>
+      <div id="list-sub"></div>
+    </div>
+    <a id="list-map" href="#" target="_blank" rel="noopener">artist map ↗</a>
+  </div>
+  <div id="list-body"></div>
+</aside>
+
+<!-- info panel (road mode: genre description) -->
+<aside id="info-panel" class="glass">
+  <button id="info-close" title="close">✕</button>
+  <div id="info-cover"></div>
+  <div id="info-name"></div>
+  <div id="info-rank"></div>
+  <div id="info-tags"></div>
+  <p id="info-text"></p>
+  <div id="info-example"></div>
+  <div id="info-actions">
+    <button id="info-play">▶ play demo</button>
+    <a id="info-map" href="#" target="_blank" rel="noopener">artist map ↗</a>
+  </div>
+</aside>
+
+<!-- dynamic island player -->
+<div id="island" class="glass">
+  <div class="isl-compact">
+    <div class="bars"><i></i><i></i><i></i><i></i></div>
+    <div class="isl-text">
+      <div id="isl-title">—</div>
+      <div id="isl-sub"></div>
+    </div>
+    <button class="round" id="btn-toggle" title="pause / resume">⏸</button>
+    <button class="round" id="btn-stop" title="stop">■</button>
+  </div>
+  <div class="isl-details">
+    <div id="isl-genre"></div>
+    <div id="isl-big"></div>
+    <div id="isl-artist"></div>
+    <div id="isl-meta"></div>
+    <div class="progress"><div id="isl-bar"></div></div>
+    <div class="times"><span id="t-now">0:00</span><span id="t-total">0:00</span></div>
+    <div class="controls">
+      <button class="round" id="btn-toggle-big" title="pause / resume">⏸</button>
+      <button class="round" id="btn-stop-big" title="stop">■</button>
+    </div>
+  </div>
+</div>
+
+<script src="data/genres3d.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(async function () {
+  const { genres } = window.GENRES3D;
+  const N = genres.length;
+  const $ = id => document.getElementById(id);
+  document.getElementById('status').textContent = N + ' genres';
+
+  /* ============ 1. text atlas: all genre names drawn once ============ */
+  const FONT_PX = 40, ROW = FONT_PX + 12, PAD = 10, ATLAS_W = 4096;
+  const FONT = `${FONT_PX}px "Gill Sans", "Trebuchet MS", sans-serif`;
+  const measure = document.createElement('canvas').getContext('2d');
+  measure.font = FONT;
+  const rects = new Array(N);
+  let ax = 0, ay = 0;
+  genres.forEach((g, i) => {
+    const w = Math.ceil(measure.measureText(g.name).width) + PAD * 2;
+    if (ax + w > ATLAS_W) { ax = 0; ay += ROW; }
+    rects[i] = { x: ax, y: ay, w, h: ROW };
+    ax += w + 4;
+  });
+  const atlasH = ay + ROW;
+  const atlas = document.createElement('canvas');
+  atlas.width = ATLAS_W; atlas.height = atlasH;
+  const actx = atlas.getContext('2d');
+  actx.font = FONT; actx.textBaseline = 'middle'; actx.fillStyle = '#fff';
+  genres.forEach((g, i) => actx.fillText(g.name, rects[i].x + PAD, rects[i].y + ROW / 2));
+  const atlasTex = new THREE.CanvasTexture(atlas);
+  atlasTex.minFilter = THREE.LinearFilter;
+  atlasTex.generateMipmaps = false;
+
+  /* ============ 2. scene ============ */
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 1, 20000);
+  camera.position.set(0, 0, 1400);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setClearColor(0x000000, 0);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  document.body.prepend(renderer.domElement);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.rotateSpeed = 0.6;
+  controls.enableZoom = false;
+
+  /* ============ 3. labels: one instanced billboard per genre ============ */
+  const base = new THREE.PlaneBufferGeometry(1, 1);
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.index = base.index;
+  geo.setAttribute('position', base.attributes.position);
+  geo.setAttribute('uv', base.attributes.uv);
+  geo.instanceCount = N;
+
+  const instPos = new Float32Array(N * 3);
+  const instUv = new Float32Array(N * 4);
+  const instSize = new Float32Array(N * 2);
+  const instColor = new Float32Array(N * 3);
+  const instFlag = new Float32Array(N);
+  const instRank = new Float32Array(N);
+  const instH = new Float32Array(N);
+  const instRatio = new Float32Array(N);
+  const tmpColor = new THREE.Color();
+
+  genres.forEach((g, i) => {
+    const r = rects[i];
+    const t = Math.min(1, Math.max(0, (g.size - 100) / 60));
+    const H = 12 + 16 * t;
+    const ratio = r.w / r.h;
+    instRank[i] = t;
+    instPos.set([g.px, g.py, g.pz], i * 3);
+    instUv.set([r.x / ATLAS_W, 1 - (r.y + r.h) / atlasH, r.w / ATLAS_W, r.h / atlasH], i * 4);
+    instSize.set([H * ratio, H], i * 2);
+    tmpColor.set(g.color);
+    instColor.set([tmpColor.r, tmpColor.g, tmpColor.b], i * 3);
+    instH[i] = H; instRatio[i] = ratio;
+  });
+
+  const aFlag = new THREE.InstancedBufferAttribute(instFlag, 1);
+  const aPos = new THREE.InstancedBufferAttribute(instPos, 3);
+  geo.setAttribute('instancePos', aPos);
+  const origPos = instPos.slice();
+  geo.setAttribute('instanceUv', new THREE.InstancedBufferAttribute(instUv, 4));
+  geo.setAttribute('instanceSize', new THREE.InstancedBufferAttribute(instSize, 2));
+  geo.setAttribute('instanceColor', new THREE.InstancedBufferAttribute(instColor, 3));
+  geo.setAttribute('instanceFlag', aFlag);
+  geo.setAttribute('instanceRank', new THREE.InstancedBufferAttribute(instRank, 1));
+
+  const labelMat = new THREE.ShaderMaterial({
+    uniforms: { atlas: { value: atlasTex }, uFade: { value: 1 } },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      uniform float uFade;
+      attribute vec3 instancePos;
+      attribute vec4 instanceUv;
+      attribute vec2 instanceSize;
+      attribute vec3 instanceColor;
+      attribute float instanceFlag;
+      attribute float instanceRank;
+      varying vec2 vUv;
+      varying vec3 vColor;
+      varying float vFlag;
+      varying float vAlpha;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(instancePos, 1.0);
+        mv.xy += position.xy * instanceSize;
+        vUv = instanceUv.xy + uv * instanceUv.zw;
+        vColor = instanceColor;
+        vFlag = instanceFlag;
+        float far = clamp((-mv.z - 700.0) / 900.0, 0.0, 1.0) * uFade;
+        vAlpha = 1.0 - far * (1.0 - instanceRank) * 0.85;
+        vAlpha = max(vAlpha, step(0.5, instanceFlag));
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform sampler2D atlas;
+      varying vec2 vUv;
+      varying vec3 vColor;
+      varying float vFlag;
+      varying float vAlpha;
+      void main() {
+        vec4 t = texture2D(atlas, vUv);
+        if (t.a < 0.05) discard;
+        vec3 c = mix(vColor, vec3(1.0), vFlag);
+        gl_FragColor = vec4(c, t.a * vAlpha);
+      }`
+  });
+  const labels = new THREE.Mesh(geo, labelMat);
+  labels.frustumCulled = false;
+  scene.add(labels);
+
+  function setFlag(i, v) { if (i >= 0) { instFlag[i] = v; aFlag.needsUpdate = true; } }
+
+  /* ============ 4. starfield: soft blurred white points ============ */
+  const STAR_N = 2600;
+  const starPos = new Float32Array(STAR_N * 3), starSize = new Float32Array(STAR_N), starAlpha = new Float32Array(STAR_N);
+  for (let i = 0; i < STAR_N; i++) {
+    const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2;
+    const r = 2500 + Math.random() * 3500, k = Math.sqrt(1 - u * u);
+    starPos.set([r * k * Math.cos(th), r * u, r * k * Math.sin(th)], i * 3);
+    starSize[i] = 2 + Math.random() * 8;
+    starAlpha[i] = 0.25 + Math.random() * 0.75;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  starGeo.setAttribute('aSize', new THREE.BufferAttribute(starSize, 1));
+  starGeo.setAttribute('aAlpha', new THREE.BufferAttribute(starAlpha, 1));
+  const starMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: `
+      attribute float aSize;
+      attribute float aAlpha;
+      varying float vAlpha;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = aSize * 2000.0 / -mv.z;
+        vAlpha = aAlpha;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        float a = exp(-d * d * 4.0) * vAlpha;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(1.0, 1.0, 1.0, a);
+      }`
+  });
+  const stars = new THREE.Points(starGeo, starMat);
+  stars.renderOrder = -1;
+  scene.add(stars);
+
+  /* ============ 5. screen-space hit test ============ */
+  const mouse = { x: -9999, y: -9999, down: null };
+  const v = new THREE.Vector3();
+  function pick(mx, my) {
+    if (roadMode) return roadPick(mx, my);
+    const fovRad = camera.fov * Math.PI / 180;
+    let best = -1, bestDist = Infinity;
+    for (let i = 0; i < N; i++) {
+      v.set(genres[i].px, genres[i].py, genres[i].pz);
+      const d = v.distanceTo(camera.position);
+      if (d < 1) continue;
+      v.project(camera);
+      if (v.z > 1) continue;
+      const sx = (v.x + 1) / 2 * innerWidth;
+      const sy = (1 - v.y) / 2 * innerHeight;
+      const ppu = innerHeight / (2 * Math.tan(fovRad / 2) * d);
+      const hw = instH[i] * instRatio[i] / 2 * ppu + 3;
+      const hh = instH[i] / 2 * ppu + 3;
+      if (mx < sx - hw || mx > sx + hw || my < sy - hh || my > sy + hh) continue;
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    return best;
+  }
+
+  /* ============ 6. audio + dynamic island ============ */
+  const audio = new Audio();
+  let nowTrack = null;   // { genre, artist, track, preview_url, spotify_track_id, map_url }
+  let selected = -1;     // genre whose artist list is open
+  let hovered = -1;
+
+  const fmt = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00';
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function showIsland() {
+    const t = nowTrack;
+    const gname = genres[t.genre].name;
+    $('isl-title').textContent = t.track || gname;
+    $('isl-sub').textContent = (t.artist ? t.artist + ' · ' : '') + gname;
+    $('isl-genre').textContent = 'genre: ' + gname;
+    $('isl-big').textContent = t.track || gname;
+    $('isl-artist').textContent = t.artist || '';
+    $('isl-meta').innerHTML = t.spotify_track_id
+      ? `<a href="https://open.spotify.com/track/${esc(t.spotify_track_id)}" target="_blank" rel="noopener">open in Spotify ↗</a>`
+      : '';
+    $('island').classList.add('show');
+  }
+  const island = $('island');
+  function setPlaying(on) {
+    island.classList.toggle('playing', on);
+    $('btn-toggle').textContent = on ? '⏸' : '▶';
+    $('btn-toggle-big').textContent = on ? '⏸' : '▶';
+    $('exp-play').textContent = on ? '⏸' : '▶';
+  }
+
+  function playTrack(t) {
+    if (!t.preview_url) { $('isl-sub').textContent = 'no preview available for this track'; return; }
+    nowTrack = t;
+    audio.src = t.preview_url;
+    audio.play().catch(() => { $('isl-sub').textContent = 'playback failed (preview link is not valid)'; });
+    showIsland();
+    setPlaying(true);
+    markActiveRow();
+  }
+  function togglePause() {
+    if (!nowTrack) return;
+    if (audio.paused) audio.play(); else audio.pause();
+  }
+  function stopPlayback() {
+    audio.pause(); audio.currentTime = 0;
+    nowTrack = null;
+    island.classList.remove('show', 'playing', 'expanded');
+    markActiveRow();
+  }
+  audio.addEventListener('play', () => setPlaying(true));
+  audio.addEventListener('pause', () => setPlaying(false));
+  audio.addEventListener('ended', () => (exploreMode ? nextExplore() : stopPlayback()));
+  audio.addEventListener('timeupdate', () => {
+    const p = audio.duration ? audio.currentTime / audio.duration : 0;
+    $('isl-bar').style.width = (p * 100) + '%';
+    $('t-now').textContent = fmt(audio.currentTime);
+    $('t-total').textContent = fmt(audio.duration);
+  });
+  $('btn-toggle').onclick = $('btn-toggle-big').onclick = e => { e.stopPropagation(); togglePause(); };
+  $('btn-stop').onclick = $('btn-stop-big').onclick = e => { e.stopPropagation(); stopPlayback(); };
+  island.addEventListener('click', e => {
+    if (e.target.closest('button, a')) return;
+    island.classList.toggle('expanded');
+  });
+
+  /* ============ 7. artist list panel ============ */
+  const panel = $('panel');
+  const trackCache = new Map();
+  let panelGenre = -1;
+  let loadToken = 0;
+
+  // until that exists, fall back to the single example track we already have.
+  // one example track per genre, taken from genres.js (no extra data files)
+  function loadTracks(g) {
+    const m = (g.example || '').match(/^(.*?)\s+"(.*)"$/);
+    return Promise.resolve(g.example ? [{
+      artist: m ? m[1] : '', track: m ? m[2] : g.example,
+      preview_url: g.preview_url, spotify_track_id: g.spotify_track_id || '', genre: g.name
+    }] : []);
+  }
+
+  function tileColor(g) {
+    return `background: linear-gradient(135deg, ${g.color}, #161b24)`;
+  }
+
+  function renderRows(list, g) {
+    const body = $('list-body');
+    if (!list.length) { body.innerHTML = '<div class="empty">no tracks for this genre yet</div>'; return; }
+    body.innerHTML = '';
+    list.forEach((t, k) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.dataset.url = t.preview_url || '';
+      const letter = (t.artist || t.track || '?').trim().charAt(0).toUpperCase();
+      row.innerHTML = `
+        <div class="tile" style="${tileColor(g)}">${esc(letter)}</div>
+        <div class="rtext">
+          <div class="rartist">${esc(t.artist || '—')}</div>
+          <div class="rtrack">${esc(t.track || '')}</div>
+        </div>
+        <button class="rplay" ${t.preview_url ? '' : 'disabled'} title="play">▶</button>`;
+      row.addEventListener('click', () => {
+        if (nowTrack && nowTrack.preview_url === t.preview_url && t.preview_url) togglePause();
+        else playTrack({ ...t, genre: panelGenre });
+      });
+      body.appendChild(row);
+    });
+    markActiveRow();
+  }
+
+  function markActiveRow() {
+    document.querySelectorAll('#list-body .row').forEach(row => {
+      const active = nowTrack && row.dataset.url && row.dataset.url === nowTrack.preview_url;
+      row.classList.toggle('active', !!active);
+      const b = row.querySelector('.rplay');
+      if (b) b.textContent = active && !audio.paused ? '❚❚' : '▶';
+    });
+  }
+
+  async function openArtists(i) {
+    closeInfo();
+    const g = genres[i];
+    panelGenre = i;
+    const token = ++loadToken;
+    $('list-title').textContent = g.name;
+    $('list-sub').textContent = 'loading…';
+    $('list-map').href = g.map_url;
+    $('list-body').innerHTML = '';
+    panel.classList.add('show');
+    const list = await loadTracks(g);
+    if (token !== loadToken) return;           // a newer genre was opened meanwhile
+    $('list-sub').textContent = `${list.length} track${list.length === 1 ? '' : 's'}`;
+    renderRows(list, g);
+    $('list-body').insertAdjacentHTML('beforeend',
+      `<div class="note">Only one example track is shown for this genre. For more artists, open the
+       <a href="${esc(g.map_url)}" target="_blank" rel="noopener">map on everynoise.com ↗</a>.</div>`);
+  }
+  function closeArtists() {
+    panel.classList.remove('show');
+    panelGenre = -1;
+    loadToken++;
+  }
+  audio.addEventListener('play', markActiveRow);
+  audio.addEventListener('pause', markActiveRow);
+  $('panel-close').onclick = () => deselect();
+
+  /* ============ 8. selection ============ */
+  function select(i) {
+    setFlag(selected, 0);
+    selected = i;
+    setFlag(i, 1);
+    openArtists(i);
+    playDemo(i);
+  }
+  function deselect() {
+    setFlag(selected, 0);
+    selected = -1;
+    closeArtists();
+  }
+
+  /* ============ 9. pointer ============ */
+  const canvasEl = renderer.domElement;
+  canvasEl.addEventListener('pointermove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+  canvasEl.addEventListener('pointerleave', () => { mouse.x = mouse.y = -9999; });
+  canvasEl.addEventListener('pointerdown', e => { mouse.down = { x: e.clientX, y: e.clientY }; });
+  canvasEl.addEventListener('pointerup', e => {
+    if (!mouse.down) return;
+    const moved = Math.hypot(e.clientX - mouse.down.x, e.clientY - mouse.down.y);
+    mouse.down = null;
+    if (moved > 5) return;
+    const i = pick(e.clientX, e.clientY);
+    if (exploreMode) return;
+    if (i >= 0) select(i);
+    else if (!roadMode) deselect();
+  });
+
+  /* ============ 10. search ============ */
+  const search = $('search');
+  search.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const q = search.value.trim().toLowerCase();
+    if (!q) return;
+    const i = genres.findIndex(g => g.name === q);
+    const j = i >= 0 ? i : genres.findIndex(g => g.name.includes(q));
+    if (j < 0) return;
+    const g = genres[j];
+    controls.target.set(g.px, g.py, g.pz);
+    camera.position.set(g.px, g.py + 60, g.pz + 380);
+    camY = camYTarget = lastCamY = g.py;
+    select(j);
+  });
+
+  /* ============ 11. scrolling the list ============ */
+  let minY = Infinity, maxY = -Infinity;
+  genres.forEach(g => { if (g.py < minY) minY = g.py; if (g.py > maxY) maxY = g.py; });
+  let camY = 0, camYTarget = 0, lastCamY = 0;
+  const clampY = y => Math.min(maxY, Math.max(minY, y));
+  const scrollBy = d => { camYTarget = clampY(camYTarget + d); };
+
+  addEventListener('wheel', e => {
+    if (roadMode || exploreMode) return;
+    if (e.target.closest && e.target.closest('#panel, #island, #info-panel, #road-hud')) return; // let panels scroll natively
+    e.preventDefault();
+    if (e.shiftKey) {
+      camera.fov = Math.min(90, Math.max(20, camera.fov + e.deltaY * 0.05));
+      camera.updateProjectionMatrix();
+      return;
+    }
+    scrollBy(-e.deltaY * 1.2);
+  }, { passive: false });
+
+  addEventListener('keydown', e => {
+    if (roadMode || exploreMode || document.activeElement === search) return;
+    const k = { ArrowUp: 120, ArrowDown: -120, PageUp: 800, PageDown: -800 }[e.key];
+    if (k !== undefined) { scrollBy(k); e.preventDefault(); }
+    if (e.key === 'Home') { camYTarget = maxY; e.preventDefault(); }
+    if (e.key === 'End') { camYTarget = minY; e.preventDefault(); }
+  });
+
+
+  /* ============ 11b. road mode ============ */
+  const R_CYL = 1400, H_CYL = 3600, TURNS = 3, TAU = Math.PI * 2;
+  const ROAD_HIT = 80, ROAD_LANE = 130, ROAD_NEAR = 30;
+  const L_PATH = Math.hypot(R_CYL * TURNS * TAU, H_CYL);   // constant for a helix
+  const wrapA = a => ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+  let roadMode = false;
+
+  // map coordinates -> cylinder: x becomes the angle around, y becomes the height
+  const bounds = (() => {
+    let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
+    genres.forEach(g => { a = Math.min(a, g.px); b = Math.max(b, g.px); c = Math.min(c, g.py); d = Math.max(d, g.py); });
+    return { a, b, c, d };
+  })();
+  const nX = v => ((v - bounds.a) / (bounds.b - bounds.a)) * 2 - 1;
+  const nY = v => ((v - bounds.c) / (bounds.d - bounds.c)) * 2 - 1;
+  const cylTheta = new Float32Array(N), cylY = new Float32Array(N), cylPos = new Float32Array(N * 3);
+  genres.forEach((g, i) => {
+    const th = (nX(g.px) + 1) / 2 * TAU, y = nY(g.py) * (H_CYL / 2);
+    cylTheta[i] = th; cylY[i] = y;
+    cylPos.set([R_CYL * Math.cos(th), y, R_CYL * Math.sin(th)], i * 3);
+  });
+
+  // the road: a helix on the cylinder. Its start angle is random each time.
+  let road = { theta0: 0, names: new Set() };
+  const hTheta = s => road.theta0 + TURNS * TAU * s;
+  const hY = s => H_CYL / 2 - s * H_CYL;
+
+  const roadMesh = new THREE.Mesh(new THREE.BufferGeometry(),
+    new THREE.MeshBasicMaterial({ color: 0x66ccff, transparent: true, opacity: 0.4 }));
+  roadMesh.visible = false;
+  scene.add(roadMesh);
+
+  scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+  sun.position.set(200, 400, 300);
+  scene.add(sun);
+
+  // side panel: generated cover + short description from the data
+  function coverSVG(g) {
+    const hash = str => { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+    let a = hash(g.name);
+    const R = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    const nx = nX(g.px), ny = nY(g.py), W = 340, H = 170;
+    let out = `<rect width="${W}" height="${H}" fill="#0d1118"/>`;
+    const blobs = 6 + Math.round((1 - nx) / 2 * 10);
+    for (let k = 0; k < blobs; k++) {
+      out += `<circle cx="${(R() * W).toFixed(1)}" cy="${(R() * H).toFixed(1)}" r="${(20 + R() * (70 + (ny + 1) * 25)).toFixed(1)}" fill="${g.color}" opacity="${(0.12 + R() * 0.3).toFixed(2)}"/>`;
+    }
+    const lines = 3 + Math.round((nx + 1) / 2 * 5), spiky = nx > 0;
+    for (let k = 0; k < lines; k++) {
+      const amp = 8 + (ny + 1) * 14 + R() * 10, freq = 1 + R() * 4, yb = (k + 1) * (H / (lines + 1));
+      let d = `M0 ${yb.toFixed(1)}`;
+      for (let x = 0; x <= W; x += 10) {
+        const y = yb + Math.sin(x / W * Math.PI * 2 * freq) * amp * (spiky ? (x % 20 ? 0.4 : 1.2) : 1);
+        d += ` L${x} ${y.toFixed(1)}`;
+      }
+      out += `<path d="${d}" fill="none" stroke="${g.color}" stroke-width="${(1 + R() * 1.5).toFixed(1)}" opacity="0.6"/>`;
+    }
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">${out}</svg>`;
+  }
+  function describe(g) {
+    const t = Math.min(1, Math.max(0, (g.size - 100) / 60));
+    const nx = nX(g.px), ny = nY(g.py);
+    const prom = t > 0.66 ? 'one of the most widespread genres on the map'
+               : t > 0.33 ? 'a well-known genre with a middle-sized presence'
+               : 'a more specialised, niche genre';
+    const vert = ny > 0.25 ? 'the upper part, where sounds are more mechanical and electric'
+               : ny < -0.25 ? 'the lower part, where sounds are more organic'
+               : 'the middle band, between organic and mechanical sounds';
+    const horiz = nx < -0.25 ? 'the left side: denser and more atmospheric'
+                : nx > 0.25 ? 'the right side: spikier and more bouncy' : 'the centre of the map';
+    return {
+      tags: [t > 0.66 ? 'wide' : t > 0.33 ? 'medium' : 'niche',
+             ny > 0.25 ? 'mechanical' : ny < -0.25 ? 'organic' : 'mixed',
+             nx < -0.25 ? 'dense' : nx > 0.25 ? 'spiky' : 'balanced'],
+      text: `"${g.name}" is ${prom}. On the map it sits in ${vert}, and toward ${horiz}.`
+    };
+  }
+  const parseExample = s => { const m = (s || '').match(/^(.*?)\s+"(.*)"$/); return m ? { artist: m[1], track: m[2] } : { artist: '', track: s || '' }; };
+
+  let infoIdx = -1;
+  function openInfo(i) {
+    closeArtists();
+    const g = genres[i];
+    setFlag(infoIdx, 0); infoIdx = i; setFlag(i, 1);
+    const d = describe(g);
+    const { artist, track } = parseExample(g.example);
+    $('info-cover').innerHTML = coverSVG(g);
+    $('info-name').textContent = g.name;
+    $('info-rank').textContent = `rank #${g.id} · prominence ${g.size}%`;
+    $('info-tags').innerHTML = d.tags.map(t => `<span class="tag">${t}</span>`).join('');
+    $('info-text').textContent = d.text;
+    $('info-example').textContent = (artist || track) ? `example: ${artist ? artist + ' — ' : ''}${track}` : '';
+    $('info-map').href = g.map_url;
+    $('info-panel').classList.add('show');
+  }
+  function closeInfo() { setFlag(infoIdx, 0); infoIdx = -1; $('info-panel').classList.remove('show'); }
+  $('info-close').onclick = closeInfo;
+  $('info-play').onclick = () => { if (infoIdx >= 0) playDemo(infoIdx); };
+
+  // the demo of a genre = its example track
+  function playDemo(i) {
+    const g = genres[i];
+    if (!g.preview_url) { $('isl-sub').textContent = 'no preview available for this genre'; return; }
+    const { artist, track } = parseExample(g.example);
+    playTrack({ artist, track, preview_url: g.preview_url, spotify_track_id: '', genre: i });
+  }
+
+  // free-flying ship: first-person camera, no track
+  const ship = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), q: new THREE.Quaternion(), auto: true };
+  const keys = {};
+  let lastHit = -1, lastTrig = 0, lastTime = 0, savedCam = null;
+  const hud = { mode: $('road-mode'), speed: $('road-speed') };
+  const F = new THREE.Vector3(), Rt = new THREE.Vector3(), Up = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
+  const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0), AZ = new THREE.Vector3(0, 0, 1);
+  const MAX_SPEED = 420, CRUISE = 150;
+
+  // in road mode: the genre closest to the crosshair/cursor on screen
+  function roadPick(mx, my) {
+    let best = -1, bestPx = 70;
+    for (let i = 0; i < N; i++) {
+      v.set(cylPos[i * 3], cylPos[i * 3 + 1], cylPos[i * 3 + 2]);
+      if (v.distanceToSquared(camera.position) > 1400 * 1400) continue;
+      v.project(camera);
+      if (v.z > 1) continue;
+      const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
+      const d = Math.hypot(sx - mx, sy - my);
+      if (d < bestPx) { bestPx = d; best = i; }
+    }
+    return best;
+  }
+
+  function setAuto(on) {
+    ship.auto = on;
+    hud.mode.textContent = on ? 'auto' : 'manual';
+  }
+  function rotate(axis, ang) {       // rotate around the ship's own axes (local)
+    tmpQ.setFromAxisAngle(axis, ang);
+    ship.q.multiply(tmpQ).normalize();
+  }
+
+  function enterRoad() {
+    deselect(); closeArtists();
+    roadMode = true;
+    // start at a random spot inside the cylinder, looking toward the centre
+    const th = Math.random() * TAU, y = (Math.random() * 2 - 1) * H_CYL * 0.3, r = R_CYL * 0.5;
+    ship.pos.set(r * Math.cos(th), y, r * Math.sin(th));
+    const m = new THREE.Matrix4().lookAt(ship.pos, new THREE.Vector3(0, y, 0), new THREE.Vector3(0, 1, 0));
+    ship.q.setFromRotationMatrix(m);
+    ship.vel.set(0, 0, 0);
+    instPos.set(cylPos); aPos.needsUpdate = true;
+    labelMat.uniforms.uFade.value = 0;
+    savedCam = { pos: camera.position.clone(), target: controls.target.clone(), fov: camera.fov };
+    camera.fov = 70; camera.updateProjectionMatrix();
+    controls.enabled = false;
+    $('road-hud').classList.add('show');
+    $('road-btn').classList.add('on');
+    document.body.classList.add('road');
+    $('hint').textContent = 'W/S thrust · A/D strafe · R/F up/down · ←→↑↓ turn · Q/E roll · Space auto/manual · click a genre · Esc exit';
+    lastTime = performance.now();
+  }
+  function exitRoad() {
+    if (!roadMode) return;
+    roadMode = false;
+    closeInfo();
+    stopPlayback();
+    $('road-hud').classList.remove('show');
+    $('road-btn').classList.remove('on');
+    document.body.classList.remove('road');
+    $('hint').textContent = 'wheel / ↑↓ scroll · shift+wheel zoom · drag rotate · click a genre';
+    instPos.set(origPos); aPos.needsUpdate = true;
+    labelMat.uniforms.uFade.value = 1;
+    camera.fov = savedCam.fov; camera.updateProjectionMatrix();
+    camera.position.copy(savedCam.pos);
+    controls.target.copy(savedCam.target);
+    controls.enabled = true;
+    lastHit = -1;
+  }
+  $('road-btn').onclick = () => (roadMode ? exitRoad() : enterRoad());
+  $('road-exit').onclick = exitRoad;
+  $('road-mode').onclick = () => setAuto(!ship.auto);
+
+  addEventListener('keydown', e => {
+    if (!roadMode || document.activeElement === search) return;
+    if (e.code === 'Escape') { exitRoad(); return; }
+    if (e.code === 'Space') { setAuto(!ship.auto); e.preventDefault(); return; }
+    if (e.code.startsWith('Arrow') || /^Key[WASDQERF]$/.test(e.code)) { keys[e.code] = true; e.preventDefault(); }
+  });
+  addEventListener('keyup', e => { keys[e.code] = false; });
+  addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+  function roadTick(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    // turning: arrows = yaw / pitch, Q/E = roll
+    const turn = 1.6 * dt;
+    if (keys.ArrowLeft) rotate(AY, turn);
+    if (keys.ArrowRight) rotate(AY, -turn);
+    if (keys.ArrowUp) rotate(AX, turn);
+    if (keys.ArrowDown) rotate(AX, -turn);
+    if (keys.KeyQ) rotate(AZ, turn);
+    if (keys.KeyE) rotate(AZ, -turn);
+
+    // directions of the ship in world space
+    F.set(0, 0, -1).applyQuaternion(ship.q);
+    Rt.set(1, 0, 0).applyQuaternion(ship.q);
+    Up.set(0, 1, 0).applyQuaternion(ship.q);
+
+    if (ship.auto) {
+      // autopilot: glide forward at a steady speed, you can still turn
+      const k = 1 - Math.exp(-1.2 * dt);
+      ship.vel.lerp(F.clone().multiplyScalar(CRUISE), k);
+    } else {
+      const acc = 420 * dt;
+      if (keys.KeyW) ship.vel.addScaledVector(F, acc);
+      if (keys.KeyS) ship.vel.addScaledVector(F, -acc);
+      if (keys.KeyD) ship.vel.addScaledVector(Rt, acc);
+      if (keys.KeyA) ship.vel.addScaledVector(Rt, -acc);
+      if (keys.KeyR) ship.vel.addScaledVector(Up, acc);
+      if (keys.KeyF) ship.vel.addScaledVector(Up, -acc);
+      ship.vel.multiplyScalar(Math.exp(-0.8 * dt));   // space drag: the ship slows when you let go
+    }
+    if (ship.vel.length() > MAX_SPEED) ship.vel.setLength(MAX_SPEED);
+    ship.pos.addScaledVector(ship.vel, dt);
+
+    // first-person camera = the ship
+    camera.position.copy(ship.pos);
+    camera.quaternion.copy(ship.q);
+
+    // hitting any name: play its demo and open its description
+    const px = ship.pos.x, py = ship.pos.y, pz = ship.pos.z;
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < N; i++) {
+      const dx = cylPos[i * 3] - px, dy = cylPos[i * 3 + 1] - py, dz = cylPos[i * 3 + 2] - pz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bestD) { bestD = d2; best = i; }
+    }
+    if (bestD < ROAD_HIT * ROAD_HIT) {
+      if (best !== lastHit && now - lastTrig > 1600) {
+        lastTrig = now; lastHit = best;
+        playDemo(best);
+        if (!panel.classList.contains('show')) openInfo(best);
+      }
+    } else lastHit = -1;
+
+    hud.speed.textContent = `${Math.round(ship.vel.length())} u/s · ${ship.auto ? 'cruise' : 'thrust'}`;
+  }
+
+  /* ============ help ============ */
+  const help = $('help');
+  const showHelp = on => help.classList.toggle('show', on);
+  $('help-btn').onclick = () => showHelp(true);
+  $('help-close').onclick = () => showHelp(false);
+  help.addEventListener('click', e => { if (e.target === help) showHelp(false); });
+  addEventListener('keydown', e => { if (e.code === 'Escape' && help.classList.contains('show')) showHelp(false); });
+  try {
+    if (!localStorage.getItem('ena-help-seen')) { showHelp(true); localStorage.setItem('ena-help-seen', '1'); }
+  } catch (_) { showHelp(true); }
+
+  /* ============ 11c. explore: random genres, camera circles around them ============ */
+  let exploreMode = false, exploreIdx = -1, exploreAngle = 0, exploreLast = 0, exploreSaved = null;
+  const exploreGoal = new THREE.Vector3(), exploreCenter = new THREE.Vector3();
+  const explorePanel = $('explore');
+
+  function pickRandomGenre() {
+    for (let t = 0; t < 50; t++) {
+      const i = Math.floor(Math.random() * N);
+      if (genres[i].preview_url) return i;
+    }
+    return Math.floor(Math.random() * N);
+  }
+  function showExplore(i) {
+    const g = genres[i], d = describe(g), { artist, track } = parseExample(g.example);
+    $('exp-cover').innerHTML = coverSVG(g);
+    $('exp-genre').textContent = g.name;
+    $('exp-rank').textContent = `rank #${g.id} · prominence ${g.size}%`;
+    $('exp-tags').innerHTML = d.tags.map(t => `<span class="tag">${t}</span>`).join('');
+    $('exp-text').textContent = d.text;
+    $('exp-example').textContent = (artist || track) ? `example: ${artist ? artist + ' — ' : ''}${track}` : '';
+    $('exp-map').href = g.map_url;
+  }
+  function goExplore(i) {
+    exploreIdx = i;
+    setFlag(selected, 0); selected = i; setFlag(i, 1);
+    exploreGoal.set(genres[i].px, genres[i].py, genres[i].pz);
+    showExplore(i);
+    playDemo(i);
+  }
+  function nextExplore() {
+    if (!exploreMode) return;
+    let i;
+    do { i = pickRandomGenre(); } while (i === exploreIdx && N > 1);
+    goExplore(i);
+  }
+  function enterExplore() {
+    if (roadMode) exitRoad();
+    closeArtists(); closeInfo();
+    exploreMode = true;
+    exploreSaved = { pos: camera.position.clone(), target: controls.target.clone() };
+    controls.enabled = false;
+    exploreAngle = Math.random() * TAU;
+    explorePanel.classList.add('show');
+    $('explore-btn').style.display = 'none';
+    $('hint').textContent = '→ / Space next genre · Esc exit explore';
+    goExplore(pickRandomGenre());
+    exploreCenter.copy(exploreGoal);        // first genre: snap there instead of flying from the far side
+    exploreLast = performance.now();
+  }
+  function exitExplore() {
+    if (!exploreMode) return;
+    exploreMode = false;
+    setFlag(exploreIdx, 0); setFlag(selected, 0); selected = -1; exploreIdx = -1;
+    explorePanel.classList.remove('show');
+    $('explore-btn').style.display = '';
+    $('hint').textContent = 'wheel / ↑↓ scroll · shift+wheel zoom · drag rotate · click a genre';
+    stopPlayback();
+    camera.position.copy(exploreSaved.pos);
+    controls.target.copy(exploreSaved.target);
+    controls.enabled = true;
+  }
+  function exploreTick(now) {
+    const dt = Math.min(0.05, (now - exploreLast) / 1000);
+    exploreLast = now;
+    exploreCenter.lerp(exploreGoal, 1 - Math.exp(-2.5 * dt));   // glide to the genre
+    exploreAngle += 0.22 * dt;                                  // slow pan around it
+    const dist = 260, h = 90;
+    camera.position.set(exploreCenter.x + Math.cos(exploreAngle) * dist,
+                        exploreCenter.y + h,
+                        exploreCenter.z + Math.sin(exploreAngle) * dist);
+    camera.lookAt(exploreCenter);
+  }
+  $('explore-btn').onclick = enterExplore;
+  $('exp-exit').onclick = exitExplore;
+  $('exp-next').onclick = nextExplore;
+  $('exp-play').onclick = togglePause;
+  addEventListener('keydown', e => {
+    if (!exploreMode || document.activeElement === search) return;
+    if (e.code === 'Escape') { exitExplore(); return; }
+    if (e.code === 'Space' || e.code === 'ArrowRight') { nextExplore(); e.preventDefault(); }
+  });
+
+  /* ============ 12. resize + loop ============ */
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+
+  (function loop() {
+    requestAnimationFrame(loop);
+    if (exploreMode) { exploreTick(performance.now()); renderer.render(scene, camera); return; }
+    if (roadMode) { roadTick(performance.now()); renderer.render(scene, camera); return; }
+    camY += (camYTarget - camY) * 0.15;
+    const dy = camY - lastCamY;
+    if (dy !== 0) {
+      camera.position.y += dy;
+      controls.target.y += dy;
+      lastCamY = camY;
+    }
+    controls.update();
+    const h = pick(mouse.x, mouse.y);
+    if (h !== hovered) {
+      if (hovered !== selected) setFlag(hovered, 0);
+      if (h >= 0 && h !== selected) setFlag(h, 0.6);
+      hovered = h;
+      canvasEl.style.cursor = h >= 0 ? 'pointer' : 'grab';
+    }
+    renderer.render(scene, camera);
+  })();
+})();
+</script>
+</body>
+</html>
