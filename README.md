@@ -1,5 +1,8 @@
 # Every Noise 3D (experimental)
 
+**Live demo:** https://tgo-root.github.io/every-noise-3d/
+
+
 An experimental 3D version of a map of music genres, built to help you **discover new genres**.
 Each genre is placed in space so that genres that sound alike sit close together. Click a genre
 to hear its demo and see an example artist, or fly through the map in a spaceship and find
